@@ -3,7 +3,7 @@ unit Unit1;
 interface
 
 uses
-  Windows, Messages, SysUtils, Classes, Graphics, Controls, Forms, Dialogs,
+  Windows, Messages, SysUtils, DateUtils, Classes, Graphics, Controls, Forms, Dialogs,
   StdCtrls, ExtCtrls, Spin, Vcl.Menus, Clipbrd,
   FontTypes, FontDocument, FontRaster, FontIniStorage, FontCExport, FontClipboard;
 
@@ -78,6 +78,7 @@ type
     FStartY: Byte;
     FxDiv: Double;
     FyDiv: Double;
+    FIsLoading: Boolean;
     procedure RefreshPreview;
     procedure ShowCurrentGlyph(PosY: Integer = 0);
     procedure RenderAndCaptureCurrentGlyph;
@@ -97,6 +98,39 @@ uses
   yardim;
 
 {$R *.DFM}
+
+{$REGION 'agent log'}
+const
+  DEBUG_LOG_PATH = 'debug-0f2a7f.log';
+
+function JsonEscape(const S: string): string;
+begin
+  Result := StringReplace(S, '\', '\\', [rfReplaceAll]);
+  Result := StringReplace(Result, '"', '\"', [rfReplaceAll]);
+end;
+
+procedure DebugLog(const RunId, HypothesisId, Location, Message, Data: string);
+var
+  F: TextFile;
+begin
+  AssignFile(F, DEBUG_LOG_PATH);
+  if FileExists(DEBUG_LOG_PATH) then
+    Append(F)
+  else
+    Rewrite(F);
+  try
+    Writeln(F,
+      '{"sessionId":"0f2a7f","runId":"' + JsonEscape(RunId) +
+      '","hypothesisId":"' + JsonEscape(HypothesisId) +
+      '","location":"' + JsonEscape(Location) +
+      '","message":"' + JsonEscape(Message) +
+      '","data":"' + JsonEscape(Data) +
+      '","timestamp":' + IntToStr(DateTimeToUnix(Now, False) * 1000) + '}');
+  finally
+    CloseFile(F);
+  end;
+end;
+{$ENDREGION}
 
 procedure TForm1.RefreshPreview;
 var
@@ -131,14 +165,36 @@ begin
 end;
 
 procedure TForm1.ShowCurrentGlyph(PosY: Integer);
+var
+  CharText: string;
 begin
+  if (FDocument.CurrentIndex >= 1) and (FDocument.CurrentIndex <= Length(Edit2.Text)) then
+    CharText := Edit2.Text[FDocument.CurrentIndex]
+  else
+    CharText := '<out_of_range>';
+  {$REGION 'agent log'}
+  DebugLog('run1', 'H4', 'Unit1.pas:ShowCurrentGlyph',
+    'Rendering glyph from loaded data',
+    'index=' + IntToStr(FDocument.CurrentIndex) + ';char=' + CharText);
+  {$ENDREGION}
   RenderGlyphToCanvas(FDocument, FDocument.CurrentIndex, Image1.Canvas,
     FGlyphRect, PosY);
   RefreshPreview;
 end;
 
 procedure TForm1.RenderAndCaptureCurrentGlyph;
+var
+  CharText: string;
 begin
+  if (FDocument.CurrentIndex >= 1) and (FDocument.CurrentIndex <= Length(Edit2.Text)) then
+    CharText := Edit2.Text[FDocument.CurrentIndex]
+  else
+    CharText := '<out_of_range>';
+  {$REGION 'agent log'}
+  DebugLog('run1', 'H1', 'Unit1.pas:RenderAndCaptureCurrentGlyph',
+    'Rendering system font and overwriting glyph data',
+    'index=' + IntToStr(FDocument.CurrentIndex) + ';char=' + CharText + ';font=' + Image1.Canvas.Font.Name);
+  {$ENDREGION}
   RenderSystemFontChar(FDocument, FDocument.CurrentIndex, Image1.Canvas,
     FGlyphRect, Edit2.Text[FDocument.CurrentIndex]);
   RefreshPreview;
@@ -166,21 +222,73 @@ end;
 procedure TForm1.LoadFile(const Path: string);
 var
   WideAlphabet: string;
+  FirstChar: string;
+  FirstCode: Byte;
+  BeforeData0: string;
+  AfterData0: string;
 begin
+  {$REGION 'agent log'}
+  DebugLog('run1', 'H2', 'Unit1.pas:LoadFile',
+    'LoadFile entry',
+    'path=' + Path);
+  {$ENDREGION}
   LoadFromIni(Path, FDocument, WideAlphabet);
   Edit2.Text := WideAlphabet;
+  if Length(WideAlphabet) > 0 then
+    FirstChar := WideAlphabet[1]
+  else
+    FirstChar := '<empty>';
+  if Length(WideAlphabet) > 0 then
+    FirstCode := FDocument.CharCodeAt(1)
+  else
+    FirstCode := 0;
+  BeforeData0 := IntToHex(FDocument.GlyphRef(FirstCode)^.Data[0], 8);
+  {$REGION 'agent log'}
+  DebugLog('run1', 'H2', 'Unit1.pas:LoadFile',
+    'After LoadFromIni and Edit2 assign',
+    'alphabetLength=' + IntToStr(Length(WideAlphabet)) + ';firstChar=' + FirstChar + ';currentIndex=' + IntToStr(FDocument.CurrentIndex));
+  {$ENDREGION}
   ScrollBar1.Max := FDocument.AlphabetLength;
-  SpinEdit3.Value := FDocument.DisplayPx;
-  SpinEdit1.Value := FDocument.Baseline;
-  SpinEdit2.Value := FDocument.FontSize;
-  ApplyFontToCanvas;
-  SpinEdit2Change(nil);
+  FIsLoading := True;
+  try
+    SpinEdit3.Value := FDocument.DisplayPx;
+    SpinEdit1.Value := FDocument.Baseline;
+    SpinEdit2.Value := FDocument.FontSize;
+    ApplyFontToCanvas;
+  finally
+    FIsLoading := False;
+  end;
+  AfterData0 := IntToHex(FDocument.GlyphRef(FirstCode)^.Data[0], 8);
+  {$REGION 'agent log'}
+  DebugLog('run3', 'H7', 'Unit1.pas:LoadFile',
+    'Glyph data comparison around SpinEdit2Change',
+    'firstCode=' + IntToStr(FirstCode) + ';beforeData0=' + BeforeData0 + ';afterData0=' + AfterData0);
+  {$ENDREGION}
   ShowCurrentGlyph(0);
+  ScrollBar1.Position := FDocument.CurrentIndex;
+  if (FDocument.CurrentIndex >= 1) and (FDocument.CurrentIndex <= Length(Edit2.Text)) then
+  begin
+    Label3.Caption := Edit2.Text[FDocument.CurrentIndex];
+    LabelAsciKod.Caption := IntToStr(FDocument.CharCodeAt(FDocument.CurrentIndex));
+  end;
+  {$REGION 'agent log'}
+  DebugLog('run2', 'H6', 'Unit1.pas:LoadFile',
+    'UI labels after load/render',
+    'label3=' + Label3.Caption + ';asciiLabel=' + LabelAsciKod.Caption +
+    ';expectedChar=' + FirstChar);
+  {$ENDREGION}
+  {$REGION 'agent log'}
+  DebugLog('post-fix', 'H6', 'Unit1.pas:LoadFile',
+    'UI labels synced to current glyph',
+    'currentIndex=' + IntToStr(FDocument.CurrentIndex) + ';label3=' + Label3.Caption +
+    ';asciiLabel=' + LabelAsciKod.Caption);
+  {$ENDREGION}
 end;
 
 procedure TForm1.FormCreate(Sender: TObject);
 begin
   FDocument := TFontDocument.Create;
+  FIsLoading := False;
 end;
 
 procedure TForm1.FormDestroy(Sender: TObject);
@@ -235,15 +343,31 @@ begin
 end;
 
 procedure TForm1.Edit2Change(Sender: TObject);
+var
+  FirstChar: string;
 begin
   FDocument.SetAlphabet(Edit2.Text);
   ScrollBar1.Max := FDocument.AlphabetLength;
   ScrollBar1.Position := 1;
+  if Length(Edit2.Text) > 0 then
+    FirstChar := Edit2.Text[1]
+  else
+    FirstChar := '<empty>';
+  {$REGION 'agent log'}
+  DebugLog('run1', 'H3', 'Unit1.pas:Edit2Change',
+    'Alphabet updated from Edit2',
+    'length=' + IntToStr(Length(Edit2.Text)) + ';firstChar=' + FirstChar + ';currentIndex=' + IntToStr(FDocument.CurrentIndex));
+  {$ENDREGION}
 end;
 
 procedure TForm1.ScrollBar1Scroll(Sender: TObject; ScrollCode: TScrollCode;
   var ScrollPos: Integer);
 begin
+  {$REGION 'agent log'}
+  DebugLog('run1', 'H2', 'Unit1.pas:ScrollBar1Scroll',
+    'ScrollBar changed selection',
+    'scrollPos=' + IntToStr(ScrollPos) + ';scrollCode=' + IntToStr(Ord(ScrollCode)));
+  {$ENDREGION}
   FDocument.CurrentIndex := ScrollPos;
   ShowCurrentGlyph(0);
   Label3.Caption := Edit2.Text[FDocument.CurrentIndex];
@@ -288,12 +412,16 @@ end;
 
 procedure TForm1.SpinEdit1Change(Sender: TObject);
 begin
+  if FIsLoading then
+    Exit;
   FDocument.Baseline := SpinEdit1.Value;
   RenderAndCaptureCurrentGlyph;
 end;
 
 procedure TForm1.SpinEdit2Change(Sender: TObject);
 begin
+  if FIsLoading then
+    Exit;
   Image1.Canvas.Font.Height := SpinEdit2.Value;
   FDocument.FontSize := SpinEdit2.Value;
   RenderAndCaptureCurrentGlyph;

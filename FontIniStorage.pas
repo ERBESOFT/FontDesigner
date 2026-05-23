@@ -3,12 +3,45 @@ unit FontIniStorage;
 interface
 
 uses
-  SysUtils, IniFiles, FontTypes, FontDocument;
+  SysUtils, DateUtils, IniFiles, FontTypes, FontDocument;
 
 procedure SaveToIni(const ADoc: TFontDocument; const Path, WideAlphabet: string);
 procedure LoadFromIni(const Path: string; ADoc: TFontDocument; out WideAlphabet: string);
 
 implementation
+
+{$REGION 'agent log'}
+const
+  DEBUG_LOG_PATH = 'debug-0f2a7f.log';
+
+function JsonEscape(const S: string): string;
+begin
+  Result := StringReplace(S, '\', '\\', [rfReplaceAll]);
+  Result := StringReplace(Result, '"', '\"', [rfReplaceAll]);
+end;
+
+procedure DebugLog(const RunId, HypothesisId, Location, Message, Data: string);
+var
+  F: TextFile;
+begin
+  AssignFile(F, DEBUG_LOG_PATH);
+  if FileExists(DEBUG_LOG_PATH) then
+    Append(F)
+  else
+    Rewrite(F);
+  try
+    Writeln(F,
+      '{"sessionId":"0f2a7f","runId":"' + JsonEscape(RunId) +
+      '","hypothesisId":"' + JsonEscape(HypothesisId) +
+      '","location":"' + JsonEscape(Location) +
+      '","message":"' + JsonEscape(Message) +
+      '","data":"' + JsonEscape(Data) +
+      '","timestamp":' + IntToStr(DateTimeToUnix(Now, False) * 1000) + '}');
+  finally
+    CloseFile(F);
+  end;
+end;
+{$ENDREGION}
 
 procedure SaveToIni(const ADoc: TFontDocument; const Path, WideAlphabet: string);
 var
@@ -16,6 +49,10 @@ var
   I, J: Byte;
   CharCode: Byte;
 begin
+  {$REGION 'agent log'}
+  DebugLog('run1', 'H5', 'FontIniStorage.pas:LoadFromIni',
+    'LoadFromIni entry', 'path=' + Path);
+  {$ENDREGION}
   Ini := TIniFile.Create(Path);
   try
     Ini.WriteInteger('Genel', 'HarfSayisi', Length(WideAlphabet));
@@ -64,6 +101,16 @@ begin
       begin
         Hex := Ini.ReadString('Harf' + IntToStr(I), 'FontData' + IntToStr(J), '000000');
         ADoc.GlyphRef(Kod)^.Data[J] := StrToUInt64('$' + Hex);
+      end;
+      if I = 1 then
+      begin
+        {$REGION 'agent log'}
+        DebugLog('run1', 'H5', 'FontIniStorage.pas:LoadFromIni',
+          'First glyph loaded from ini',
+          'kod=' + IntToStr(Kod) + ';wideCode=' + IntToStr(WideCode) +
+          ';firstHex=' + Ini.ReadString('Harf1', 'FontData0', '') +
+          ';firstData=' + IntToHex(ADoc.GlyphRef(Kod)^.Data[0], 8));
+        {$ENDREGION}
       end;
     end;
     ADoc.SetAlphabet(WideAlphabet);
